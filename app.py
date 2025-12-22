@@ -4,119 +4,118 @@ import matplotlib.pyplot as plt
 from sklearn.cluster import KMeans
 from sklearn.preprocessing import StandardScaler
 
-# -------------------------------------------------
-# Judul & Deskripsi
-# -------------------------------------------------
-st.set_page_config(page_title="Klaster Pendidikan SD Purwakarta", layout="wide")
+st.set_page_config(layout="wide")
+st.title("Analisis Cluster Pendidikan SD Purwakarta")
+data = pd.read_csv("finaldata.csv")
 
-st.title("Analisis Klastering Wilayah Kabupaten Purwakarta")
-st.write(
-    "Aplikasi ini menampilkan hasil klastering wilayah di Kabupaten Purwakarta "
-    "berdasarkan data penduduk dan sumber daya pendidikan sekolah dasar "
-    "periode 2022–2024."
-)
+pilihan = st.selectbox("Pilih Analisis", ["Perbandingan Tiap Tahun", "Gabungan 3 Tahun", "2022", "2023", "2024"])
 
-# -------------------------------------------------
-# Load Data
-# -------------------------------------------------
-@st.cache_data
-def load_data():
-    return pd.read_csv("finaldata.csv")
+def proses_cluster(data_input):
+    data_temp = data_input.copy()
+    data_temp["murid_per_sekolah"] = data_temp["Murid_SD"] / data_temp["Sekolah_SD"]
+    data_temp["murid_per_guru"] = data_temp["Murid_SD"] / data_temp["Guru_SD"]
+    data_temp = data_temp.replace([float('inf'), -float('inf')], pd.NA).dropna()
+    
+    X = data_temp[["murid_per_sekolah", "murid_per_guru"]]
+    X_scaled = StandardScaler().fit_transform(X)
+    
+    kmeans = KMeans(n_clusters=3, random_state=42, n_init=10)
+    data_temp["Cluster"] = kmeans.fit_predict(X_scaled)
+    return data_temp
 
-df = load_data()
+warna_cluster = {0: 'red', 1: 'orange', 2: 'green'}
+penjelasan = {
+    0: {"nama": "Beban Tinggi", "info": "Rasio murid/sekolah & murid/guru tinggi"},
+    1: {"nama": "Beban Sedang", "info": "Distribusi sumber daya seimbang"},
+    2: {"nama": "Beban Rendah", "info": "Rasio pendidikan rendah"}
+}
 
-# -------------------------------------------------
-# Filter Tahun
-# -------------------------------------------------
-st.subheader("Filter Data")
-tahun = st.selectbox("Pilih Tahun", sorted(df["Tahun"].unique()))
-df_year = df[df["Tahun"] == tahun]
+if pilihan == "Perbandingan Tiap Tahun":
+    st.subheader("Perbandingan Cluster 2022-2024")
+    
+    # Grafik per tahun
+    fig, axes = plt.subplots(1, 3, figsize=(15, 4))
+    for idx, tahun in enumerate([2022, 2023, 2024]):
+        data_tahun = data[data['Tahun'] == tahun]
+        hasil = proses_cluster(data_tahun)
+        
+        for cluster in [0, 1, 2]:
+            subset = hasil[hasil['Cluster'] == cluster]
+            axes[idx].scatter(subset['murid_per_sekolah'], subset['murid_per_guru'], 
+                             color=warna_cluster[cluster], s=50)
+        axes[idx].set_title(f'Tahun {tahun}')
+        axes[idx].set_xlabel('Murid/Sekolah')
+        if idx == 0: axes[idx].set_ylabel('Murid/Guru')
+    st.pyplot(fig)
+    
+    # Tabel perbandingan
+    semua_data = []
+    for tahun in [2022, 2023, 2024]:
+        hasil = proses_cluster(data[data['Tahun'] == tahun])
+        for _, row in hasil.iterrows():
+            semua_data.append({'Tahun': tahun, 'Kecamatan': row['Kecamatan'], 'Cluster': row['Cluster']})
+    
+    df_semua = pd.DataFrame(semua_data)
+    pivot_data = df_semua.pivot_table(index='Kecamatan', columns='Tahun', values='Cluster', aggfunc='first')
+    
+    def warna_tabel(val):
+        warna = {0: 'background-color: #ffcccc', 1: 'background-color: #fff2cc', 2: 'background-color: #d9ead3'}
+        return warna.get(val, '')
+    
+    st.dataframe(pivot_data.style.applymap(warna_tabel), height=300)
+    
+    # Penjelasan cluster
+    st.subheader("Penjelasan Cluster")
+    col1, col2, col3 = st.columns(3)
+    for i, col in enumerate([col1, col2, col3]):
+        with col:
+            st.markdown(f"**Cluster {i}**")
+            st.info(penjelasan[i]["nama"])
+            st.write(f"Warna: {warna_cluster[i]}")
+    
+else:
+    if pilihan == "Gabungan 3 Tahun":
+        data_filter = data.groupby("Kecamatan").mean().reset_index()
+        judul = "Gabungan 3 Tahun"
+    else:
+        data_filter = data[data['Tahun'] == int(pilihan)]
+        judul = f"Tahun {pilihan}"
+    
+    st.subheader(f"Analisis {judul}")
+    hasil = proses_cluster(data_filter)
+    
+    # Visualisasi
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(12, 4))
+    
+    for cluster in [0, 1, 2]:
+        subset = hasil[hasil['Cluster'] == cluster]
+        ax1.scatter(subset['murid_per_sekolah'], subset['murid_per_guru'], 
+                   color=warna_cluster[cluster], label=f'Cluster {cluster}', s=70)
+    ax1.set_xlabel('Murid/Sekolah')
+    ax1.set_ylabel('Murid/Guru')
+    ax1.legend()
+    
+    cluster_counts = hasil['Cluster'].value_counts().sort_index()
+    ax2.bar(['0', '1', '2'], cluster_counts.values, color=['red', 'orange', 'green'])
+    ax2.set_xlabel('Cluster')
+    ax2.set_ylabel('Jumlah Kecamatan')
+    
+    st.pyplot(fig)
+    
+    # Detail cluster
+    st.subheader("Detail Cluster")
+    for cluster in [0, 1, 2]:
+        subset = hasil[hasil['Cluster'] == cluster]
+        with st.expander(f"Cluster {cluster} - {penjelasan[cluster]['nama']} ({len(subset)} kecamatan)"):
+            st.write(f"**Penjelasan:** {penjelasan[cluster]['info']}")
+            st.write(f"**Contoh:** {', '.join(subset['Kecamatan'].head(3).tolist())}")
+    
+    # Tabel data
+    st.dataframe(hasil[['Kecamatan', 'Cluster', 'murid_per_sekolah', 'murid_per_guru']], height=300)
+    
+    # Download
+    csv = hasil.to_csv(index=False)
+    st.download_button("📥 Download", csv, f"hasil_{judul}.csv", "text/csv")
 
-# -------------------------------------------------
-# Feature Engineering (rasio sederhana)
-# -------------------------------------------------
-df_year = df_year.copy()
-df_year["murid_per_guru"] = df_year["Murid_SD"] / df_year["Guru_SD"]
-df_year["murid_per_sekolah"] = df_year["Murid_SD"] / df_year["Sekolah_SD"]
-
-features = df_year[[
-    "Penduduk",
-    "Sekolah_SD",
-    "Guru_SD",
-    "Murid_SD",
-    "murid_per_guru",
-    "murid_per_sekolah"
-]]
-
-# -------------------------------------------------
-# Scaling & K-Means (k = 3)
-# -------------------------------------------------
-scaler = StandardScaler()
-X_scaled = scaler.fit_transform(features)
-
-kmeans = KMeans(n_clusters=3, random_state=42, n_init=10)
-df_year["cluster"] = kmeans.fit_predict(X_scaled)
-
-# -------------------------------------------------
-# Tabel Data
-# -------------------------------------------------
-st.subheader("Data & Hasil Klastering")
-st.dataframe(
-    df_year[[
-        "Kecamatan", "Penduduk", "Sekolah_SD",
-        "Guru_SD", "Murid_SD", "cluster"
-    ]],
-    use_container_width=True
-)
-
-# -------------------------------------------------
-# Visualisasi Ringkas
-# -------------------------------------------------
-st.subheader("Visualisasi Klaster")
-
-fig, ax = plt.subplots()
-scatter = ax.scatter(
-    df_year["murid_per_guru"],
-    df_year["murid_per_sekolah"],
-    c=df_year["cluster"]
-)
-ax.set_xlabel("Murid per Guru")
-ax.set_ylabel("Murid per Sekolah")
-ax.set_title("Sebaran Klaster Berdasarkan Beban Pendidikan")
-st.pyplot(fig)
-
-# -------------------------------------------------
-# Ringkasan Klaster
-# -------------------------------------------------
-st.subheader("Karakteristik Klaster")
-
-cluster_summary = df_year.groupby("cluster")[[
-    "Penduduk", "Sekolah_SD", "Guru_SD", "Murid_SD",
-    "murid_per_guru", "murid_per_sekolah"
-]].mean().round(2)
-
-st.dataframe(cluster_summary, use_container_width=True)
-
-# -------------------------------------------------
-# Penjelasan & Rekomendasi
-# -------------------------------------------------
-st.subheader("Interpretasi & Rekomendasi")
-
-st.markdown("""
-**Klaster 0**  
-Wilayah dengan kondisi relatif seimbang antara jumlah murid, guru, dan sekolah.  
-**Rekomendasi:** mempertahankan kualitas layanan pendidikan yang sudah berjalan.
-
-**Klaster 1**  
-Wilayah dengan beban pendidikan sedang dan potensi peningkatan kapasitas.  
-**Rekomendasi:** penambahan guru atau optimalisasi distribusi sekolah dasar.
-
-**Klaster 2**  
-Wilayah dengan beban pendidikan paling tinggi.  
-**Rekomendasi:** menjadi prioritas dalam pemerataan sumber daya pendidikan.
-""")
-
-st.caption(
-    "Catatan: Analisis ini bersifat pendukung dan digunakan sebagai gambaran awal "
-    "untuk membantu pengambilan keputusan."
-)
+st.markdown("---")
+st.markdown('[Data dari BPS Purwakarta](https://purwakartakab.bps.go.id/id/statistics-table/3/VWtKTmFFbDZaSFJWWVhOYU16WmhaRzlCYlM5Wlp6MDkjMw%3D%3D/number-of-schools--teachers--and-pupils-in-primary-schools-under-the-ministry-of-education--culture--research--and-technology-by-subdistrict-in-purwakarta-regency--2023.html)', unsafe_allow_html=True)
